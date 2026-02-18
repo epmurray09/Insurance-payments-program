@@ -13,6 +13,11 @@ Subcommands
   compare            Run the full comparison report
   summary            High-level summary statistics by payer
   export             Export the discrepancy report to CSV
+
+Underpayment threshold filters (usable on compare, summary, export):
+  --min-shortfall N      Only flag underpayments short by at least $N
+  --min-shortfall-pct N  Only flag underpayments short by at least N% of the contracted rate
+  Both filters can be combined (a claim must satisfy both to be flagged).
   add-contract       Add a single contract rate interactively
   add-bill           Add a single payment record interactively
   list-contracts     Print all stored contract rates
@@ -384,6 +389,31 @@ def _compare(bills, contract_lookup):
         })
     return results
 
+
+def _apply_underpayment_thresholds(results, min_dollar=None, min_pct=None):
+    """
+    From *results*, return only UNDERPAID rows that clear both threshold filters.
+
+    min_dollar : keep only claims where  abs(variance) >= min_dollar
+    min_pct    : keep only claims where  abs(variance) / contracted_rate * 100 >= min_pct
+
+    Passing None for either threshold disables that check.
+    Both conditions must be satisfied when both are provided.
+    """
+    out = []
+    for r in results:
+        if r["status"] != "UNDERPAID" or r["variance"] is None:
+            continue
+        shortfall = abs(r["variance"])
+        if min_dollar is not None and shortfall < min_dollar:
+            continue
+        if min_pct is not None and r["contracted_rate"]:
+            pct_short = shortfall / r["contracted_rate"] * 100
+            if pct_short < min_pct:
+                continue
+        out.append(r)
+    return out
+
 # ── Formatting helpers ────────────────────────────────────────────────────────
 
 def _fmt_dollar(val):
@@ -445,21 +475,44 @@ def _print_results_table(results):
     print()
 
 
-def _print_underpayment_flags(results):
-    """Print a dedicated, prominently formatted section for underpayments."""
+def _print_underpayment_flags(results, min_dollar=None, min_pct=None):
+    """Print a dedicated, prominently formatted section for underpayments.
+
+    *results* should already be pre-filtered by _apply_underpayment_thresholds
+    before being passed here; this function renders whatever it receives.
+    min_dollar / min_pct are passed only for display in the header line.
+    """
     underpaid = [r for r in results if r["status"] == "UNDERPAID"]
     if not underpaid:
-        print(green("No underpayments detected."))
+        threshold_note = ""
+        parts = []
+        if min_dollar is not None:
+            parts.append(f">${min_dollar:,.2f}")
+        if min_pct is not None:
+            parts.append(f">{min_pct:g}%")
+        if parts:
+            threshold_note = f" (threshold: {' and '.join(parts)})"
+        print(green(f"No underpayments detected{threshold_note}."))
         return
 
     total_short = sum(abs(r["variance"]) for r in underpaid if r["variance"] is not None)
 
-    print(bold(red(f"*** UNDERPAYMENT ALERT — {len(underpaid)} claim(s) paid below contracted rate ***")))
-    print(bold(red(f"    Total amount short: {_fmt_dollar(total_short)}")))
+    threshold_parts = []
+    if min_dollar is not None:
+        threshold_parts.append(f"≥${min_dollar:,.2f} short")
+    if min_pct is not None:
+        threshold_parts.append(f"≥{min_pct:g}% short")
+    threshold_label = f"  [thresholds: {', '.join(threshold_parts)}]" if threshold_parts else ""
+
+    print(bold(red(
+        f"*** UNDERPAYMENT ALERT — {len(underpaid)} claim(s) paid below contracted rate ***"
+    )))
+    print(bold(red(f"    Total amount short: {_fmt_dollar(total_short)}")) + threshold_label)
     print()
 
     for r in underpaid:
         short = abs(r["variance"])
+        pct_short = (short / r["contracted_rate"] * 100) if r["contracted_rate"] else 0.0
         print(
             f"  {bold(r['payment_id'])}  |  {r['insurance_company']}"
             f"  |  CPT {r['procedure_code']}"
@@ -472,7 +525,7 @@ def _print_underpayment_flags(results):
         print(
             f"    Contracted: {green(_fmt_dollar(r['contracted_rate']))}   "
             f"Paid: {red(_fmt_dollar(r['paid_amount']))}   "
-            f"Short by: {bold(red(_fmt_dollar(short)))}"
+            f"Short by: {bold(red(_fmt_dollar(short)))}  ({red(f'{pct_short:.1f}%')} under)"
         )
         print()
 
@@ -773,37 +826,70 @@ def cmd_compare(args):
     lookup  = _build_contract_lookup(contracts)
     results = _compare(bills, lookup)
 
-    # Filters
+    min_dollar = args.min_shortfall
+    min_pct    = args.min_shortfall_pct
+
+    # Standard row-level filters
     if args.company:
         results = [r for r in results if args.company.lower() in r["insurance_company"].lower()]
     if args.status:
         results = [r for r in results if r["status"] == args.status.upper()]
+
+    # --underpaid narrows the table to threshold-passing underpayments only
     if args.underpaid:
-        results = [r for r in results if r["status"] == "UNDERPAID"]
+        results = _apply_underpayment_thresholds(results, min_dollar, min_pct)
 
     if not results:
         print(yellow("No results match the specified filters."))
         return
+
+    # Build threshold label for the header
+    threshold_parts = []
+    if min_dollar is not None:
+        threshold_parts.append(f"≥${min_dollar:,.2f}")
+    if min_pct is not None:
+        threshold_parts.append(f"≥{min_pct:g}% of contracted rate")
+    threshold_label = "  [underpayment threshold: " + " and ".join(threshold_parts) + "]" \
+                      if threshold_parts else ""
 
     print(bold(f"\nInsurance Payment Verification Report"))
     print(f"Generated  : {date.today()}")
     print(f"Contracts  : {CONTRACTS_FILE}  ({len(contracts)} rates)")
     print(f"Bills      : {BILLS_FILE}  ({len(bills)} records)")
     print(f"Tolerance  : ±${TOLERANCE:.2f}")
+    if threshold_label:
+        print(f"Underpayment filter:{threshold_label}")
     print(f"Claims shown: {len(results)}")
 
     _print_results_table(results)
     print(bold("=== Underpayment Flags ==="))
-    _print_underpayment_flags(results)
+    # For the flags section, always apply thresholds (even without --underpaid)
+    flagged = _apply_underpayment_thresholds(results, min_dollar, min_pct)
+    _print_underpayment_flags(flagged, min_dollar, min_pct)
     _print_summary(results)
 
 
-def cmd_summary(_args):
+def cmd_summary(args):
     """High-level statistics only."""
     contracts = _read_csv(CONTRACTS_FILE, CONTRACTS_FIELDS)
     bills     = _read_csv(BILLS_FILE,     BILLS_FIELDS)
     lookup    = _build_contract_lookup(contracts)
     results   = _compare(bills, lookup)
+
+    min_dollar = args.min_shortfall
+    min_pct    = args.min_shortfall_pct
+
+    if min_dollar is not None or min_pct is not None:
+        # Keep non-underpaid rows as-is; drop underpaid rows that don't clear thresholds.
+        passing_ids = {id(r) for r in _apply_underpayment_thresholds(results, min_dollar, min_pct)}
+        results = [r for r in results if r["status"] != "UNDERPAID" or id(r) in passing_ids]
+        parts = []
+        if min_dollar is not None:
+            parts.append(f"≥${min_dollar:,.2f} short")
+        if min_pct is not None:
+            parts.append(f"≥{min_pct:g}% short")
+        print(yellow(f"Underpayment filter active: {', '.join(parts)}"))
+
     _print_summary(results)
 
 
@@ -814,8 +900,11 @@ def cmd_export(args):
     lookup    = _build_contract_lookup(contracts)
     results   = _compare(bills, lookup)
 
+    min_dollar = args.min_shortfall
+    min_pct    = args.min_shortfall_pct
+
     if args.underpaid:
-        results = [r for r in results if r["status"] == "UNDERPAID"]
+        results = _apply_underpayment_thresholds(results, min_dollar, min_pct)
 
     out = args.output or f"discrepancy_report_{date.today()}.csv"
     export_fields = [
@@ -967,10 +1056,16 @@ Examples:
   python insurance_payment_verifier.py compare --underpaid
   python insurance_payment_verifier.py compare --company Aetna
 
+  # Underpayment threshold filters
+  python insurance_payment_verifier.py compare --min-shortfall 10
+  python insurance_payment_verifier.py compare --min-shortfall-pct 5
+  python insurance_payment_verifier.py compare --underpaid --min-shortfall 20 --min-shortfall-pct 10
+
   # Summary and export
   python insurance_payment_verifier.py summary
+  python insurance_payment_verifier.py summary --min-shortfall-pct 5
   python insurance_payment_verifier.py export --underpaid
-  python insurance_payment_verifier.py export --output my_report.csv
+  python insurance_payment_verifier.py export --underpaid --min-shortfall 15 --output appeals.csv
 
   # Browse stored data
   python insurance_payment_verifier.py list-contracts
@@ -1006,16 +1101,28 @@ Examples:
                         choices=["OK", "UNDERPAID", "OVERPAID", "NO CONTRACT"],
                         help="Filter by payment status")
     p_cmp.add_argument("--underpaid", action="store_true",
-                        help="Show only underpaid claims")
+                        help="Show only underpaid claims (respects threshold filters)")
+    p_cmp.add_argument("--min-shortfall", metavar="AMOUNT", type=float, default=None,
+                        help="Only flag underpayments short by at least $AMOUNT")
+    p_cmp.add_argument("--min-shortfall-pct", metavar="PCT", type=float, default=None,
+                        help="Only flag underpayments short by at least PCT%% of contracted rate")
 
     # summary
-    sub.add_parser("summary", help="High-level statistics by payer")
+    p_sum = sub.add_parser("summary", help="High-level statistics by payer")
+    p_sum.add_argument("--min-shortfall", metavar="AMOUNT", type=float, default=None,
+                        help="Only count underpayments short by at least $AMOUNT")
+    p_sum.add_argument("--min-shortfall-pct", metavar="PCT", type=float, default=None,
+                        help="Only count underpayments short by at least PCT%% of contracted rate")
 
     # export
     p_ex = sub.add_parser("export", help="Export comparison report to CSV")
     p_ex.add_argument("--output",   "-o", metavar="FILE")
     p_ex.add_argument("--underpaid", action="store_true",
-                      help="Export only underpaid claims")
+                      help="Export only underpaid claims (respects threshold filters)")
+    p_ex.add_argument("--min-shortfall", metavar="AMOUNT", type=float, default=None,
+                      help="Only export underpayments short by at least $AMOUNT")
+    p_ex.add_argument("--min-shortfall-pct", metavar="PCT", type=float, default=None,
+                      help="Only export underpayments short by at least PCT%% of contracted rate")
 
     # list
     sub.add_parser("list-contracts", help="Print all stored contract rates")

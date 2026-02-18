@@ -87,8 +87,14 @@ python insurance_payment_verifier.py compare --underpaid
 # Filter by payer
 python insurance_payment_verifier.py compare --company Aetna
 
-# High-level summary only
+# Underpayment threshold filters
+python insurance_payment_verifier.py compare --min-shortfall 15        # only shortfalls >= $15
+python insurance_payment_verifier.py compare --min-shortfall-pct 10   # only shortfalls >= 10% of contracted rate
+python insurance_payment_verifier.py compare --underpaid --min-shortfall 15 --min-shortfall-pct 10  # both combined
+
+# High-level summary only (also accepts threshold filters)
 python insurance_payment_verifier.py summary
+python insurance_payment_verifier.py summary --min-shortfall-pct 5
 ```
 
 ### Step 4 — Export results
@@ -117,13 +123,19 @@ init               Create sample contracts.csv and bills.csv
 import-contracts   Import / merge contract rates from any CSV file
 import-bills       Import / merge payment records from any CSV file
 compare            Full comparison report with underpayment alerts
-  --underpaid        Show only underpaid claims
-  --company NAME     Filter by payer name (partial match)
-  --status STATUS    Filter by status (OK / UNDERPAID / OVERPAID / NO CONTRACT)
+  --underpaid              Show only underpaid claims (respects threshold filters)
+  --company NAME           Filter by payer name (partial match)
+  --status STATUS          Filter by status (OK / UNDERPAID / OVERPAID / NO CONTRACT)
+  --min-shortfall AMOUNT   Only flag underpayments short by at least $AMOUNT
+  --min-shortfall-pct PCT  Only flag underpayments short by at least PCT% of contracted rate
 summary            High-level statistics by payer
+  --min-shortfall AMOUNT   Only count underpayments short by at least $AMOUNT
+  --min-shortfall-pct PCT  Only count underpayments short by at least PCT% of contracted rate
 export             Export comparison to CSV
-  --underpaid        Export only underpaid claims
-  --output FILE      Specify output filename
+  --underpaid              Export only underpaid claims (respects threshold filters)
+  --output FILE            Specify output filename
+  --min-shortfall AMOUNT   Only export underpayments short by at least $AMOUNT
+  --min-shortfall-pct PCT  Only export underpayments short by at least PCT% of contracted rate
 list-contracts     Print all stored contract rates
 list-bills         Print all stored payment records
 add-contract       Add a contract rate interactively
@@ -136,3 +148,5 @@ add-bill           Add a payment record interactively
 - When the same payer/CPT appears in contracts with **multiple effective dates**, the most recent rate is used.
 - The `import-contracts` and `import-bills` commands **merge** into the existing data — duplicate keys are updated, new rows are appended. Running an import twice is safe.
 - Exported CSVs include a `variance` column (`paid_amount − contracted_rate`) — negative values indicate underpayments.
+- **Threshold filters** (`--min-shortfall` / `--min-shortfall-pct`) can be used together — a claim must satisfy **both** to be flagged. This is useful for ignoring small rounding differences while catching meaningful underpayments (e.g. `--min-shortfall 10 --min-shortfall-pct 5` catches only claims short by at least $10 *and* at least 5%).
+- Each underpaid claim now shows its **percentage shortfall** (e.g. `12.0% under`) alongside the dollar amount, making it easier to spot patterns across claims with different contracted rates.
