@@ -1,4 +1,4 @@
-# Insurance Payment Verifier
+# Insurance payment verification v1
 
 A command-line tool for healthcare providers to compare actual payments received from insurance companies against contracted rates, and flag any underpayments.
 

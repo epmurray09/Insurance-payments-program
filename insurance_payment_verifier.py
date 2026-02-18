@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Insurance Payment Verifier
+Insurance payment verification v1
 ==========================
 Compares actual insurance payments / EOBs against contracted rates to
 identify underpayments, overpayments, and correctly paid claims.
@@ -852,7 +852,7 @@ def cmd_compare(args):
     threshold_label = "  [underpayment threshold: " + " and ".join(threshold_parts) + "]" \
                       if threshold_parts else ""
 
-    print(bold(f"\nInsurance Payment Verification Report"))
+    print(bold(f"\nInsurance payment verification v1"))
     print(f"Generated  : {date.today()}")
     print(f"Contracts  : {CONTRACTS_FILE}  ({len(contracts)} rates)")
     print(f"Bills      : {BILLS_FILE}  ({len(bills)} records)")
