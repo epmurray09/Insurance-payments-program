@@ -1,0 +1,13 @@
+insurance_company,procedure_code,procedure_description,contracted_rate,effective_date,expiration_date
+BlueCross BlueShield,99213,"Office visit, est. patient – low complexity",85.00,2024-01-01,
+BlueCross BlueShield,99214,"Office visit, est. patient – moderate complexity",125.00,2024-01-01,
+BlueCross BlueShield,93000,Electrocardiogram (ECG) with interpretation,42.50,2024-01-01,
+BlueCross BlueShield,71046,"Chest X-ray, 2 views",55.00,2024-01-01,
+Aetna,99213,"Office visit, est. patient – low complexity",82.00,2024-01-01,
+Aetna,99214,"Office visit, est. patient – moderate complexity",120.00,2024-01-01,
+Aetna,93000,Electrocardiogram (ECG) with interpretation,40.00,2024-01-01,
+United Healthcare,99213,"Office visit, est. patient – low complexity",88.00,2024-03-01,
+United Healthcare,99214,"Office visit, est. patient – moderate complexity",130.00,2024-03-01,
+United Healthcare,99215,"Office visit, est. patient – high complexity",175.00,2024-03-01,
+Cigna,99213,"Office visit, est. patient – low complexity",80.00,2024-01-01,
+Cigna,71046,"Chest X-ray, 2 views",52.00,2024-01-01,
